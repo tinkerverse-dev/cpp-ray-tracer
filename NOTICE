@@ -1,0 +1,5 @@
+Attribution Notice
+
+This repository contains a pure C++20 multi-threaded path tracer inspired by
+the "Ray Tracing in One Weekend" book series (released under CC0-1.0 Universal
+Public Domain Dedication).
