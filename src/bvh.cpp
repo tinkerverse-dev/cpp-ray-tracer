@@ -6,10 +6,26 @@
 namespace rt {
 
 bool Aabb::hit(const Ray& r, double t_min, double t_max) const {
+    if (t_max <= t_min) {
+        return false;
+    }
+    if (r.dir.length_squared() <= 1e-24) {
+        return false;
+    }
     for (int a = 0; a < 3; a++) {
-        double inv_d = 1.0 / r.dir.axis(a);
-        double t0 = (min_pt.axis(a) - r.origin.axis(a)) * inv_d;
-        double t1 = (max_pt.axis(a) - r.origin.axis(a)) * inv_d;
+        double dir_a = r.dir.axis(a);
+        double orig_a = r.origin.axis(a);
+        double min_a = min_pt.axis(a);
+        double max_a = max_pt.axis(a);
+        if (std::fabs(dir_a) < 1e-12) {
+            if (orig_a < min_a || orig_a > max_a) {
+                return false;
+            }
+            continue;
+        }
+        double inv_d = 1.0 / dir_a;
+        double t0 = (min_a - orig_a) * inv_d;
+        double t1 = (max_a - orig_a) * inv_d;
         if (inv_d < 0.0) {
             std::swap(t0, t1);
         }
@@ -40,8 +56,11 @@ int Aabb::longest_axis() const {
 }
 
 bool Sphere::hit(const Ray& r, double t_min, double t_max, HitRecord& rec) const {
-    Vec3 oc = r.origin - center_;
     double a = r.dir.length_squared();
+    if (a <= 1e-24 || radius_ <= 0.0) {
+        return false;
+    }
+    Vec3 oc = r.origin - center_;
     double half_b = oc.dot(r.dir);
     double c = oc.length_squared() - radius_ * radius_;
     double disc = half_b * half_b - a * c;
@@ -85,8 +104,10 @@ bool XzPlane::hit(const Ray& r, double t_min, double t_max, HitRecord& rec) cons
     if (x < x0_ || x > x1_ || z < z0_ || z > z1_) {
         return false;
     }
-    rec.u = (x - x0_) / (x1_ - x0_);
-    rec.v = (z - z0_) / (z1_ - z0_);
+    double dx = x1_ - x0_;
+    double dz = z1_ - z0_;
+    rec.u = (dx > 1e-12) ? ((x - x0_) / dx) : 0.0;
+    rec.v = (dz > 1e-12) ? ((z - z0_) / dz) : 0.0;
     rec.t = t;
     rec.p = r.at(t);
     rec.set_face_normal(r, {0.0, 1.0, 0.0});
@@ -104,7 +125,7 @@ bool HittableList::hit(const Ray& r, double t_min, double t_max, HitRecord& rec)
     bool hit_anything = false;
     double closest = t_max;
     for (const auto& obj : objects) {
-        if (obj->hit(r, t_min, closest, temp)) {
+        if (obj && obj->hit(r, t_min, closest, temp)) {
             hit_anything = true;
             closest = temp.t;
             rec = temp;
@@ -120,7 +141,7 @@ bool HittableList::bounding_box(Aabb& out_box) const {
     Aabb temp;
     bool first = true;
     for (const auto& obj : objects) {
-        if (!obj->bounding_box(temp)) {
+        if (!obj || !obj->bounding_box(temp)) {
             return false;
         }
         out_box = first ? temp : Aabb::surrounding(out_box, temp);
@@ -132,6 +153,12 @@ bool HittableList::bounding_box(Aabb& out_box) const {
 BvhNode::BvhNode(const std::vector<std::shared_ptr<Hittable>>& objs) {
     if (objs.empty()) {
         throw std::invalid_argument("BVH cannot be constructed from empty object list");
+    }
+    for (const auto& obj : objs) {
+        Aabb tmp;
+        if (!obj || !obj->bounding_box(tmp)) {
+            throw std::invalid_argument("BVH requires non-null bounded primitives");
+        }
     }
     auto copy = objs;
     *this = BvhNode(copy, 0, copy.size());
@@ -151,7 +178,9 @@ BvhNode::BvhNode(std::vector<std::shared_ptr<Hittable>>& objs, size_t start, siz
 
     if (span == 1U) {
         left_ = objs[start];
-        right_ = objs[start];
+        right_ = nullptr;
+        left_->bounding_box(box_);
+        return;
     } else if (span == 2U) {
         Aabb ba, bb;
         objs[start]->bounding_box(ba);
@@ -187,8 +216,8 @@ bool BvhNode::hit(const Ray& r, double t_min, double t_max, HitRecord& rec) cons
     if (!box_.hit(r, t_min, t_max)) {
         return false;
     }
-    bool hit_left = left_->hit(r, t_min, t_max, rec);
-    bool hit_right = right_->hit(r, t_min, hit_left ? rec.t : t_max, rec);
+    bool hit_left = left_ && left_->hit(r, t_min, t_max, rec);
+    bool hit_right = right_ && right_->hit(r, t_min, hit_left ? rec.t : t_max, rec);
     return hit_left || hit_right;
 }
 

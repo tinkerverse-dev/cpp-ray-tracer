@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -73,7 +74,9 @@ private:
 class CheckerTexture final : public Texture {
 public:
     CheckerTexture(double scale, Vec3 even_col, Vec3 odd_col)
-        : inv_scale_(1.0 / scale), even_(even_col), odd_(odd_col) {}
+        : inv_scale_((std::fabs(scale) > 1e-12) ? (1.0 / scale) : 1.0),
+          even_(even_col),
+          odd_(odd_col) {}
     Vec3 value(double, double, const Vec3& p) const override;
 private:
     double inv_scale_;
@@ -118,7 +121,7 @@ private:
 
 class Metal final : public Material {
 public:
-    Metal(Vec3 albedo, double fuzz) : albedo_(albedo), fuzz_(fuzz < 1.0 ? fuzz : 1.0) {}
+    Metal(Vec3 albedo, double fuzz) : albedo_(albedo), fuzz_(std::clamp(fuzz, 0.0, 1.0)) {}
     bool scatter(const Ray& r_in, const HitRecord& rec, Vec3& attenuation,
                  Ray& scattered, std::mt19937_64& rng) const override;
 private:
@@ -128,7 +131,7 @@ private:
 
 class Dielectric final : public Material {
 public:
-    explicit Dielectric(double ir) : ir_(ir) {}
+    explicit Dielectric(double ir) : ir_(ir > 1e-6 ? ir : 1.0) {}
     bool scatter(const Ray& r_in, const HitRecord& rec, Vec3& attenuation,
                  Ray& scattered, std::mt19937_64& rng) const override;
     static double reflectance(double cosine, double ref_idx);
@@ -169,7 +172,12 @@ private:
 class XzPlane final : public Hittable {
 public:
     XzPlane(double x0, double x1, double z0, double z1, double y, std::shared_ptr<Material> mat)
-        : x0_(x0), x1_(x1), z0_(z0), z1_(z1), y_(y), mat_(std::move(mat)) {}
+        : x0_(std::min(x0, x1)),
+          x1_(std::max(x0, x1)),
+          z0_(std::min(z0, z1)),
+          z1_(std::max(z0, z1)),
+          y_(y),
+          mat_(std::move(mat)) {}
     bool hit(const Ray& r, double t_min, double t_max, HitRecord& rec) const override;
     bool bounding_box(Aabb& out_box) const override;
 private:
@@ -214,6 +222,7 @@ struct RenderConfig {
     int max_depth{8};
     int num_threads{4};
     Vec3 background{0.55, 0.72, 0.92};
+    uint64_t seed{0x9E3779B97F4A7C15ULL};
 };
 
 struct ImageBuffer {

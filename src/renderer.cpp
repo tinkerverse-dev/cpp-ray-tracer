@@ -9,6 +9,13 @@ namespace rt {
 
 namespace {
 
+uint64_t splitmix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
 double rand01(std::mt19937_64& rng) {
     std::uniform_real_distribution<double> dist(0.0, 1.0);
     return dist(rng);
@@ -39,6 +46,9 @@ Vec3 trace_ray(const Ray& r, const Vec3& bg, const Hittable& world, int depth, s
         return (1.0 - t) * Vec3{1.0, 1.0, 1.0} + t * bg;
     }
 
+    if (!rec.mat) {
+        return {0.0, 0.0, 0.0};
+    }
     Vec3 emitted = rec.mat->emitted(rec.u, rec.v, rec.p);
     Ray scattered;
     Vec3 attenuation;
@@ -62,14 +72,15 @@ bool Lambertian::scatter(const Ray&, const HitRecord& rec, Vec3& attenuation,
         scatter_dir = rec.normal;
     }
     scattered = {rec.p, scatter_dir};
-    attenuation = tex_->value(rec.u, rec.v, rec.p);
+    attenuation = tex_ ? tex_->value(rec.u, rec.v, rec.p) : Vec3{1.0, 1.0, 1.0};
     return true;
 }
 
 bool Metal::scatter(const Ray& r_in, const HitRecord& rec, Vec3& attenuation,
                     Ray& scattered, std::mt19937_64& rng) const {
     Vec3 reflected = reflect_vec(r_in.dir.normalized(), rec.normal);
-    scattered = {rec.p, reflected + fuzz_ * random_unit_vector(rng)};
+    Vec3 dir = (fuzz_ > 0.0) ? (reflected + fuzz_ * random_unit_vector(rng)) : reflected;
+    scattered = {rec.p, dir};
     attenuation = albedo_;
     return scattered.dir.dot(rec.normal) > 0.0;
 }
@@ -125,15 +136,32 @@ Ray Camera::get_ray(double s, double t) const {
 }
 
 std::vector<uint8_t> ImageBuffer::to_ppm_p6() const {
+    if (width <= 0 || height <= 0) {
+        return {};
+    }
+    const size_t expected_rgb = static_cast<size_t>(width) * static_cast<size_t>(height) * 3U;
+    if (rgb.size() < expected_rgb) {
+        return {};
+    }
     char hdr[64];
     int hlen = std::snprintf(hdr, sizeof(hdr), "P6\n%d %d\n255\n", width, height);
-    std::vector<uint8_t> out(static_cast<size_t>(hlen) + rgb.size());
+    if (hlen <= 0 || static_cast<size_t>(hlen) >= sizeof(hdr)) {
+        return {};
+    }
+    std::vector<uint8_t> out(static_cast<size_t>(hlen) + expected_rgb);
     std::copy(hdr, hdr + hlen, out.begin());
-    std::copy(rgb.begin(), rgb.end(), out.begin() + hlen);
+    std::copy_n(rgb.begin(), expected_rgb, out.begin() + hlen);
     return out;
 }
 
 std::vector<uint8_t> ImageBuffer::to_bmp() const {
+    if (width <= 0 || height <= 0) {
+        return {};
+    }
+    const size_t expected_rgb = static_cast<size_t>(width) * static_cast<size_t>(height) * 3U;
+    if (rgb.size() < expected_rgb) {
+        return {};
+    }
     const int row_bytes = width * 3;
     const int pad = (4 - (row_bytes % 4)) % 4;
     const uint32_t img_bytes = static_cast<uint32_t>((row_bytes + pad) * height);
@@ -172,33 +200,39 @@ std::vector<uint8_t> ImageBuffer::to_bmp() const {
 
 ImageBuffer render_scene(const Hittable& world, const Camera& cam, const RenderConfig& cfg) {
     ImageBuffer img;
+    if (cfg.width <= 0 || cfg.height <= 0 || cfg.samples_per_pixel <= 0) {
+        return img;
+    }
     img.width = cfg.width;
     img.height = cfg.height;
     img.rgb.resize(static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height) * 3U, 0U);
 
+    const double denom_w = static_cast<double>(std::max(1, cfg.width - 1));
+    const double denom_h = static_cast<double>(std::max(1, cfg.height - 1));
+    const double inv_spp = 1.0 / static_cast<double>(cfg.samples_per_pixel);
+
     std::atomic<int> next_row{0};
-    int workers = std::max(1, cfg.num_threads);
+    int workers = std::max(1, std::min(cfg.num_threads, cfg.height));
     std::vector<std::thread> threads;
     threads.reserve(static_cast<size_t>(workers));
 
     for (int tid = 0; tid < workers; tid++) {
-        threads.emplace_back([&, tid]() {
-            std::mt19937_64 rng(0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(tid + 1));
+        threads.emplace_back([&]() {
             for (;;) {
                 int j = next_row.fetch_add(1, std::memory_order_relaxed);
                 if (j >= cfg.height) {
                     break;
                 }
+                std::mt19937_64 rng(splitmix64(cfg.seed ^ (static_cast<uint64_t>(j) * 0xD1B54A32D192ED03ULL)));
                 int img_y = cfg.height - 1 - j;
                 for (int i = 0; i < cfg.width; i++) {
                     Vec3 col{0.0, 0.0, 0.0};
                     for (int s = 0; s < cfg.samples_per_pixel; s++) {
-                        double u = (static_cast<double>(i) + rand01(rng)) / static_cast<double>(cfg.width - 1);
-                        double v = (static_cast<double>(j) + rand01(rng)) / static_cast<double>(cfg.height - 1);
+                        double u = (cfg.width > 1) ? ((static_cast<double>(i) + rand01(rng)) / denom_w) : 0.5;
+                        double v = (cfg.height > 1) ? ((static_cast<double>(j) + rand01(rng)) / denom_h) : 0.5;
                         Ray r = cam.get_ray(u, v);
                         col = col + trace_ray(r, cfg.background, world, cfg.max_depth, rng);
                     }
-                    double inv_spp = 1.0 / static_cast<double>(cfg.samples_per_pixel);
                     double r_c = std::sqrt(std::clamp(col.x * inv_spp, 0.0, 0.999));
                     double g_c = std::sqrt(std::clamp(col.y * inv_spp, 0.0, 0.999));
                     double b_c = std::sqrt(std::clamp(col.z * inv_spp, 0.0, 0.999));
