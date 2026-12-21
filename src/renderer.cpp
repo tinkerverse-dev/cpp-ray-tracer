@@ -122,7 +122,11 @@ Camera::Camera(Vec3 lookfrom, Vec3 lookat, Vec3 vup, double vfov_deg, double asp
     double viewport_w = aspect * viewport_h;
 
     Vec3 w = (lookfrom - lookat).normalized();
-    Vec3 u = vup.cross(w).normalized();
+    Vec3 up_ref = vup;
+    if (up_ref.cross(w).length_squared() <= 1e-12) {
+        up_ref = (std::fabs(w.x) < 0.9) ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 0.0, 1.0};
+    }
+    Vec3 u = up_ref.cross(w).normalized();
     Vec3 v = w.cross(u);
 
     origin = lookfrom;
@@ -233,9 +237,13 @@ ImageBuffer render_scene(const Hittable& world, const Camera& cam, const RenderC
                         Ray r = cam.get_ray(u, v);
                         col = col + trace_ray(r, cfg.background, world, cfg.max_depth, rng);
                     }
-                    double r_c = std::sqrt(std::clamp(col.x * inv_spp, 0.0, 0.999));
-                    double g_c = std::sqrt(std::clamp(col.y * inv_spp, 0.0, 0.999));
-                    double b_c = std::sqrt(std::clamp(col.z * inv_spp, 0.0, 0.999));
+                    auto safe_gamma = [inv_spp](double c) {
+                        double v = std::isfinite(c) ? (c * inv_spp) : 0.0;
+                        return std::sqrt(std::clamp(v, 0.0, 0.999));
+                    };
+                    double r_c = safe_gamma(col.x);
+                    double g_c = safe_gamma(col.y);
+                    double b_c = safe_gamma(col.z);
 
                     size_t idx = (static_cast<size_t>(img_y) * static_cast<size_t>(cfg.width) + static_cast<size_t>(i)) * 3U;
                     img.rgb[idx] = static_cast<uint8_t>(256.0 * r_c);

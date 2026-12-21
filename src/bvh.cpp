@@ -17,6 +17,9 @@ bool Aabb::hit(const Ray& r, double t_min, double t_max) const {
         double orig_a = r.origin.axis(a);
         double min_a = min_pt.axis(a);
         double max_a = max_pt.axis(a);
+        if (min_a > max_a) {
+            return false;
+        }
         if (std::fabs(dir_a) < 1e-12) {
             if (orig_a < min_a || orig_a > max_a) {
                 return false;
@@ -31,7 +34,7 @@ bool Aabb::hit(const Ray& r, double t_min, double t_max) const {
         }
         t_min = t0 > t_min ? t0 : t_min;
         t_max = t1 < t_max ? t1 : t_max;
-        if (t_max <= t_min) {
+        if (t_max < t_min) {
             return false;
         }
     }

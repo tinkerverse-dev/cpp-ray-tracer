@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -62,6 +63,11 @@ void test_aabb_parallel_and_degenerate_rays() {
     CHECK(!box.hit(rt::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}, 0.001, 100.0));
     // Inverted t interval must miss.
     CHECK(!box.hit(rt::Ray{{0.0, 0.0, -5.0}, {0.0, 0.0, 1.0}}, 10.0, 2.0));
+    // Zero-thickness axis-aligned slab must hit; default inverted Aabb must miss.
+    rt::Aabb flat_slab{{0.0, 0.0, 0.0}, {1.0, 0.0, 1.0}};
+    CHECK(flat_slab.hit(rt::Ray{{0.5, 1.0, 0.5}, {0.0, -1.0, 0.0}}, 0.001, 10.0));
+    rt::Aabb default_empty;
+    CHECK(!default_empty.hit(rt::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}}, 0.001, 100.0));
 
     rt::Aabb b2{{-3.0, 0.0, 0.0}, {0.0, 5.0, 1.0}};
     rt::Aabb merged = rt::Aabb::surrounding(box, b2);
@@ -273,6 +279,17 @@ void test_multithreaded_determinism_and_edge_dimensions() {
     CHECK(img_empty.rgb.empty());
     CHECK(img_empty.to_ppm_p6().empty());
     CHECK(img_empty.to_bmp().empty());
+
+    // Vertical look-at singularity (vup parallel to view axis) keeps orthonormal non-zero viewport.
+    rt::Camera top_down({0.0, 10.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, 45.0, 1.0);
+    CHECK(top_down.horizontal.length() > 0.1 && top_down.vertical.length() > 0.1);
+    CHECK(std::fabs(top_down.horizontal.dot(top_down.vertical)) < 1e-9);
+
+    // Non-finite background values clamp safely without NaN float-cast UB.
+    rt::RenderConfig nan_cfg = tiny;
+    nan_cfg.background = {std::numeric_limits<double>::quiet_NaN(), -5.0, std::numeric_limits<double>::infinity()};
+    auto img_nan = rt::render_scene(bvh, top_down, nan_cfg);
+    CHECK(img_nan.rgb.size() == 3U);
 }
 
 void test_ppm_and_bmp_row_padding_and_bgr_layout() {
