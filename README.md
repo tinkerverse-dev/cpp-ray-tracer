@@ -1,5 +1,8 @@
 # cpp-ray-tracer
 
+[![CI](https://github.com/tinkerverse-dev/cpp-ray-tracer/actions/workflows/ci.yml/badge.svg)](https://github.com/tinkerverse-dev/cpp-ray-tracer/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A deterministic, multi-threaded Monte Carlo path tracer written in C++20 using only the C++ standard library (`std::thread`, `std::atomic`, `std::mt19937_64`). It builds a Bounding Volume Hierarchy (`BVH`) over scene primitives, evaluates Lambertian diffuse, fuzzy metal, Snell/Schlick dielectric glass, and emissive materials, and exports binary `PPM` (`P6`) and 24-bit `BMP` images without external dependencies.
 
 ## Architecture
